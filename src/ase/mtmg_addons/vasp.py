@@ -1,6 +1,8 @@
 import re
 import numpy as np
+from pathlib import Path
 from ase.calculators.vasp import Vasp
+from ase.calculators.vasp.create_input import count_symbols, read_potcar_numbers_of_electrons
 
 def regular_kpoint_mesh(cell, scale:int=1, kpts_max:int|None=None):
     vector_lengths = np.linalg.norm(cell, axis=1)
@@ -19,20 +21,13 @@ def regular_kpoint_mesh(cell, scale:int=1, kpts_max:int|None=None):
 
 def get_resources(atoms, calc: Vasp, target_nbands_per_core, ncores_per_node, ncore=1):
     # Get nions
-    atoms_string = str(atoms.symbols)
-    species_counts = np.array([int(n) for n in re.findall(r"[^a-zA-Z]+", atoms_string)])
+    species_counts = np.array(list(count_symbols(atoms)[1].values()))
+    species_elec_counts = read_potcar_numbers_of_electrons(Path(calc.directory, "POTCAR").open())
     nions = np.sum(species_counts)
 
     # Get nelect
     calc.write_input(atoms)
-    zvals = np.zeros_like(species_counts)
-    i = 0
-    with open(f"{calc.directory}/POTCAR", "r") as file:
-        line = file.readline()
-        while line:
-            if "ZVAL" in line:
-                zvals[i] = float(line.split()[5])
-            line = file.readline()
+    zvals = np.array([ v[1] for v in species_elec_counts ])
     nelect = np.sum(species_counts * zvals)
 
     # Get the number of bands
