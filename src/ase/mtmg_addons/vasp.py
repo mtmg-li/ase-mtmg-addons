@@ -20,13 +20,15 @@ def regular_kpoint_mesh(cell, scale:int=1, kpts_max:int|None=None):
 
 
 def get_resources(atoms, calc: Vasp, target_nbands_per_core, ncores_per_node, ncore=1):
+    # Write the input files for parsing
+    calc.write_input(atoms)
+    
     # Get nions
     species_counts = np.array(list(count_symbols(atoms)[1].values()))
     species_elec_counts = read_potcar_numbers_of_electrons(Path(calc.directory, "POTCAR").open())
     nions = np.sum(species_counts)
 
     # Get nelect
-    calc.write_input(atoms)
     zvals = np.array([ v[1] for v in species_elec_counts ])
     nelect = np.sum(species_counts * zvals)
 
