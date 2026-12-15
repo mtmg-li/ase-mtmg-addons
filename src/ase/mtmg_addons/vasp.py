@@ -1,4 +1,5 @@
 import re
+import tempfile
 import numpy as np
 from pathlib import Path
 from ase.calculators.vasp import Vasp
@@ -20,36 +21,42 @@ def regular_kpoint_mesh(cell, scale:int=1, kpts_max:int|None=None):
 
 
 def get_resources(atoms, calc: Vasp, target_nbands_per_core, ncores_per_node, ncore=1):
-    # Write the input files for parsing
-    calc.write_input(atoms)
+    # Write the input files for parsing in a temp directory
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        orig_dir = str(calc.directory)
+        calc.directory = Path(tmp_dir)
+        calc.write_input(atoms)
+        
+        # Get nions
+        species_counts = np.array(list(count_symbols(atoms)[1].values()))
+        species_elec_counts = read_potcar_numbers_of_electrons(Path(calc.directory, "POTCAR").open())
+        nions = np.sum(species_counts)
     
-    # Get nions
-    species_counts = np.array(list(count_symbols(atoms)[1].values()))
-    species_elec_counts = read_potcar_numbers_of_electrons(Path(calc.directory, "POTCAR").open())
-    nions = np.sum(species_counts)
+        # Get nelect
+        zvals = np.array([ v[1] for v in species_elec_counts ])
+        nelect = np.sum(species_counts * zvals)
+    
+        # Get the number of bands
+        nbands = np.max([int((nelect+2)/2 + np.max([nions/2,3])), int(3/5*nelect)])
+    
+        # Get the appropriate core-count that is still a multiple of ncore
+        # This will be a range of values, with the greatest number being picked
+        ncores = ncore * int(np.max([np.round(nbands / target_nbands_per_core / ncore, 0), 1]))
+    
+        # Get the appropriate node count
+        nodes = int(np.ceil(ncores / ncores_per_node))
+    
+        # If more than one node would be used, just use the entire node
+        # regardless of the optimal core count
+        if nodes > 1:
+            ncores = nodes * ncores_per_node
+    
+        # Recompute nbands_per_core and ncores_per_node
+        nbands_per_core = nbands / ncores
+        ncores_per_node = int(ncores/nodes)
 
-    # Get nelect
-    zvals = np.array([ v[1] for v in species_elec_counts ])
-    nelect = np.sum(species_counts * zvals)
-
-    # Get the number of bands
-    nbands = np.max([int((nelect+2)/2 + np.max([nions/2,3])), int(3/5*nelect)])
-
-    # Get the appropriate core-count that is still a multiple of ncore
-    # This will be a range of values, with the greatest number being picked
-    ncores = ncore * int(np.max([np.round(nbands / target_nbands_per_core / ncore, 0), 1]))
-
-    # Get the appropriate node count
-    nodes = int(np.ceil(ncores / ncores_per_node))
-
-    # If more than one node would be used, just use the entire node
-    # regardless of the optimal core count
-    if nodes > 1:
-        ncores = nodes * ncores_per_node
-
-    # Recompute nbands_per_core and ncores_per_node
-    nbands_per_core = nbands / ncores
-    ncores_per_node = int(ncores/nodes)
+        # Restore the calculation directory value
+        calc.directory = Path(orig_dir)
 
     return dict(
         ntasks=ncores,
